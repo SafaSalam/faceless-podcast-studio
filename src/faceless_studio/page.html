@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Faceless Podcast Studio</title>
+<style>
+@font-face { font-family: Inter; src: url(/fonts/Inter-SemiBold.otf); font-weight: 100 600 }
+@font-face { font-family: Inter; src: url(/fonts/Inter-ExtraBold.otf); font-weight: 700 900 }
+:root { --ink: #0f1b24; --panel: #182833; --line: #39505f; --text: #f1f5f7; --soft: #a9bac5; --accent: #ff7a45 }
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body { margin: 0; background: var(--ink); color: var(--text); font: 500 16px/1.5 Inter, system-ui, sans-serif }
+main { max-width: 860px; margin: 0 auto; padding: 48px 20px 96px }
+h1 { font-size: clamp(28px, 5vw, 42px); font-weight: 800; line-height: 1.1; letter-spacing: -.02em; margin: 0 0 32px; max-width: 16em; text-wrap: balance }
+h2 { font-size: 22px; font-weight: 800; margin: 48px 0 16px }
+p { margin: 0 0 12px } .soft { color: var(--soft); font-size: 14px }
+.drop { display: block; position: relative; border: 2px dashed var(--line); border-radius: 16px; padding: 36px 24px; text-align: center; cursor: pointer }
+.drop:hover, .drop.over { border-color: var(--accent); background: var(--panel) }
+.drop.has { border-style: solid; border-color: var(--accent) }
+.drop input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer }
+.drop:focus-within { outline: 3px solid var(--accent); outline-offset: 3px }
+.drop strong { display: block; font-size: 19px; overflow-wrap: anywhere }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 20px; margin: 24px 0 }
+label.field { display: block; font-size: 14px }
+.field input, .field select, textarea { display: block; width: 100%; margin-top: 6px; padding: 11px 12px; font: inherit; font-size: 16px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 8px }
+textarea { height: 320px; font: 14px/1.5 ui-monospace, monospace; resize: vertical }
+:is(input, select, textarea, button, a):focus-visible { outline: 3px solid var(--accent); outline-offset: 2px }
+.check { display: flex; gap: 10px; align-items: center; margin-bottom: 24px } .check input { width: 20px; height: 20px; accent-color: var(--accent) }
+button { font: 800 17px Inter, sans-serif; color: var(--ink); background: var(--accent); border: 0; border-radius: 10px; padding: 14px 26px; cursor: pointer }
+button:hover { filter: brightness(1.1) } button:disabled { opacity: .5; cursor: default }
+a { color: var(--accent) }
+progress { width: 100%; height: 10px; accent-color: var(--accent) }
+.error { color: #ffb4a0; white-space: pre-wrap; margin-top: 16px }
+video { width: 100%; display: block; border-radius: 12px; background: #000; margin-bottom: 8px }
+.clips { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 24px }
+.clips video { aspect-ratio: 9/16 }
+</style>
+</head>
+<body>
+<main>
+<h1>Drop in a recording, get videos to post</h1>
+<form id="form">
+  <label class="drop" id="audioDrop"><input type="file" id="audio" accept="audio/*,video/*,.m4a,.mp3,.wav,.ogg,.flac"><strong>Choose your recording</strong><span class="soft">or drag it here. MP3, M4A, WAV and most others work.</span></label>
+  <div class="grid">
+    <label class="field">Episode title<input id="title" maxlength="200"></label>
+    <label class="field">Podcast name<input id="show" maxlength="200"></label>
+    <label class="field">Cover art (optional)<input type="file" id="cover" accept="image/jpeg,image/png,image/webp"></label>
+    <label class="field">Short clips to pick<select id="clips"><option>0<option>1<option>2<option selected>3<option>4<option>5<option>8</select></label>
+    <label class="field">Or cut exact times<input id="times" placeholder="1:20-1:55, 4:10-4:48"></label>
+  </div>
+  <label class="check"><input type="checkbox" id="full" checked>Make the full-length video too</label>
+  <button id="go">Make videos</button>
+</form>
+<p class="error" id="error" role="alert" hidden></p>
+<section id="working" hidden><h2 id="stage" aria-live="polite"></h2><progress id="bar" max="1"></progress><p class="soft">Keep this page and the terminal window open.</p></section>
+<section id="done" hidden>
+  <h2>Your videos</h2>
+  <p class="soft">Saved in <span id="folder"></span></p>
+  <div id="fullBox"></div>
+  <div class="clips" id="clipBox"></div>
+  <h2>Fix the captions</h2>
+  <p>Correct any wrong words below, leaving the time lines alone. Then make the videos again.</p>
+  <textarea id="srt" aria-label="Captions" spellcheck="true"></textarea>
+  <p style="margin-top:16px"><button id="again" type="button">Save and remake videos</button></p>
+  <p><a id="srtLink">Download captions</a> &nbsp; <a id="txtLink">Download transcript</a></p>
+</section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let id = null, sentAudio = null, sentCover = null;
+
+async function call(method, path, body) {
+  const raw = body instanceof Blob;
+  let r;
+  try { r = await fetch(path, { method, body: raw ? body : body && JSON.stringify(body) }); }
+  catch { throw Error('The studio is not answering. Check that its terminal window is still open.'); }
+  const data = await r.json();
+  if (!r.ok) throw Error(data.error);
+  return data;
+}
+function fail(e) { $('error').textContent = e.message; $('error').hidden = false; }
+function busy(on) { $('go').disabled = $('again').disabled = on; $('working').hidden = !on; if (on) { $('error').hidden = true; } }
+function settings() { return { title: $('title').value, show: $('show').value, clips: $('clips').value, clip_times: $('times').value, full: $('full').checked }; }
+function stage(text, fraction) { if ($('stage').textContent !== text) $('stage').textContent = text; $('bar').value = fraction; }
+
+async function run(captions) {
+  const audio = $('audio').files[0], cover = $('cover').files[0];
+  if (!audio) return fail(Error('Add a recording first.'));
+  busy(true);
+  try {
+    if (audio !== sentAudio) {
+      id = (await call('POST', '/episodes', { title: $('title').value || audio.name.replace(/\.\w+$/, '') })).id;
+      sentCover = null; captions = undefined; $('done').hidden = true;
+      stage('Copying your recording', 0);
+      await call('PUT', `/episodes/${id}/audio?name=${encodeURIComponent(audio.name)}`, audio);
+      sentAudio = audio;
+    }
+    if (cover && cover !== sentCover) {
+      await call('PUT', `/episodes/${id}/cover?name=${encodeURIComponent(cover.name)}`, cover);
+      sentCover = cover;
+    }
+    const wanted = settings();
+    if (captions !== undefined) wanted.captions = captions;
+    await call('POST', `/episodes/${id}/make`, wanted);
+    let s;
+    while ((s = await call('GET', `/episodes/${id}`)).state === 'working') {
+      stage(s.stage, s.fraction);
+      await new Promise(r => setTimeout(r, 600));
+    }
+    if (s.state === 'failed') throw Error(s.error);
+    await show(s);
+  } catch (e) { fail(e); }
+  busy(false);
+}
+function video(name, label) {
+  const box = document.createElement('div'), v = document.createElement('video'), p = document.createElement('p'), a = document.createElement('a');
+  const src = `/episodes/${id}/files/${name}`;
+  v.controls = true; v.preload = 'metadata'; v.src = `${src}?t=${Date.now()}`;
+  p.className = 'soft'; p.textContent = label;
+  a.href = `${src}?download=1`; a.textContent = 'Download'; a.setAttribute('aria-label', `Download ${name}`);
+  box.append(v, p, a); return box;
+}
+const clock = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+async function show(s) {
+  $('folder').textContent = s.folder;
+  $('fullBox').replaceChildren(...(s.full ? [video('full.mp4', 'Full episode')] : []));
+  $('fullBox').style.marginBottom = '32px';
+  $('clipBox').replaceChildren(...s.clips.map((c, i) => video(`clip-${i + 1}.mp4`, `${clock(c.start)} to ${clock(c.end)}. ${c.text}`)));
+  $('srt').value = await (await fetch(`/episodes/${id}/files/captions.srt`)).text();
+  $('srt').scrollTop = 0;
+  $('srtLink').href = `/episodes/${id}/files/captions.srt?download=1`;
+  $('txtLink').href = `/episodes/${id}/files/transcript.txt?download=1`;
+  $('done').hidden = false;
+}
+$('form').onsubmit = e => { e.preventDefault(); run(); };
+$('again').onclick = () => run($('srt').value);
+$('audio').onchange = () => {
+  const f = $('audio').files[0]; $('audioDrop').classList.toggle('has', !!f);
+  $('audioDrop').querySelector('strong').textContent = f ? f.name : 'Choose your recording';
+};
+for (const e of ['dragenter', 'dragover']) $('audioDrop').addEventListener(e, () => $('audioDrop').classList.add('over'));
+for (const e of ['dragleave', 'drop']) $('audioDrop').addEventListener(e, () => $('audioDrop').classList.remove('over'));
+</script>
+</body>
+</html>
