@@ -86,6 +86,10 @@ def main(argv: list[str] | None = None) -> int:
     print(f"\nDone. Your files are in {out}", file=sys.stderr)
     if result["audio"]:
         print(f"  episode.mp3 is ready for podcast apps. {shortened(**result['audio'])}", file=sys.stderr)
+    print("  show-notes.txt has a draft description and chapters. For a better version, paste ai-prompt.txt into an AI chat.",
+          file=sys.stderr)
+    if result["newer_notes"]:
+        print("  Your edited show notes were kept. A new draft is in show-notes-new.txt.", file=sys.stderr)
     for number, clip in enumerate(result["clips"], 1):
         print(f"  clip-{number}.mp4  {clock(clip['start'])}-{clock(clip['end'])}  {clip['text']}")
     print(f"\nWrong word? Fix it in {out / 'captions.srt'} and run the same command again.", file=sys.stderr)

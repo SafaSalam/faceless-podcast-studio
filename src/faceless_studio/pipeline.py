@@ -10,6 +10,7 @@ from .captions import Word, to_srt, words_from_srt
 from .clean import VOICE_VERSION, clean
 from .clips import Clip, parse_clip, pick_clips, sentences, words_between
 from .media import SAMPLE_RATE, load_audio
+from .notes import write_notes
 from .render import Look, clip_scene, full_scene, render
 from .transcribe import transcribe
 
@@ -124,6 +125,8 @@ def make(options: Options, progress=lambda stage, fraction: None) -> dict:
         (options.out / "words.json").unlink(missing_ok=True)
     (options.out / "transcript.txt").write_text(transcript(words), encoding="utf-8")
 
+    newer = write_notes(options.out, words, duration, options.title, options.show)
+
     for old in options.out.glob("clip-*.mp4"):
         if re.fullmatch(r"clip-\d+\.mp4", old.name):
             old.unlink()
@@ -135,4 +138,4 @@ def make(options: Options, progress=lambda stage, fraction: None) -> dict:
         render(audio, samples, words, full_scene(look), options.out / "full.mp4",
                progress=lambda f: progress("Making the full video", f))
     return {"out": options.out, "full": options.full, "clips": [asdict(c) for c in chosen],
-            "audio": cleaned and {"before": cleaned.before, "after": cleaned.after}}
+            "newer_notes": newer, "audio": cleaned and {"before": cleaned.before, "after": cleaned.after}}
