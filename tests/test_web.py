@@ -20,7 +20,8 @@ def studio(tmp_path):
         (options.out / "full.mp4").write_bytes(b"0123456789")
         if not (options.out / "captions.srt").exists():
             (options.out / "captions.srt").write_text(SRT)
-        return {"clips": [], "audio": {"before": 9, "after": 7} if options.clean else None}
+        return {"clips": [], "audio": {"before": 9, "after": 7} if options.clean else None,
+                "newer_notes": False}
 
     server = Studio(tmp_path / "episodes", 0, maker)
     server.seen = seen
@@ -103,3 +104,9 @@ def test_cleaning_and_music_reach_the_maker(studio):
     call(studio, "POST", base + "/make", {"clean": True, "without": ["intro"]})
     finished(studio, base)
     assert studio.seen[2].clean and studio.seen[2].intro is None
+
+
+def test_notes_can_be_edited_on_the_page(studio):
+    base = begin(studio)
+    assert call(studio, "PUT", base + "/notes", {"text": "My notes \u06c1"})[0] == 200
+    assert call(studio, "GET", base + "/files/show-notes.txt")[1].decode() == "My notes \u06c1"
