@@ -21,7 +21,7 @@ def studio(tmp_path):
         if not (options.out / "captions.srt").exists():
             (options.out / "captions.srt").write_text(SRT)
         return {"clips": [], "audio": {"before": 9, "after": 7} if options.clean else None,
-                "newer_notes": False}
+                "newer_notes": False, "lined_up": True}
 
     server = Studio(tmp_path / "episodes", 0, maker)
     server.seen = seen
@@ -110,3 +110,16 @@ def test_notes_can_be_edited_on_the_page(studio):
     base = begin(studio)
     assert call(studio, "PUT", base + "/notes", {"text": "My notes \u06c1"})[0] == 200
     assert call(studio, "GET", base + "/files/show-notes.txt")[1].decode() == "My notes \u06c1"
+
+
+def test_guest_details_reach_the_maker(studio):
+    base = begin(studio)
+    assert call(studio, "PUT", base + "/guest?name=ali.m4a", b"voice")[0] == 200
+    call(studio, "POST", base + "/make", {"speakers": "Sana, Ali", "guest_delay": "2.5"})
+    assert finished(studio, base)["lined_up"] is True
+    options = studio.seen[0]
+    assert options.guests[0].name == "guest.m4a" and options.guest_delays == [2.5] and len(options.speakers) == 2
+    call(studio, "POST", base + "/make", {"without": ["guest"]})
+    finished(studio, base)
+    assert studio.seen[1].guests == [] and studio.seen[1].guest_delays == []
+    assert call(studio, "POST", base + "/make", {"guest_delay": "soon"})[0] == 400

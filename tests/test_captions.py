@@ -88,3 +88,38 @@ def test_long_audio_is_cut_in_silence():
     points = split_points(samples)
     assert 38 * 16000 < points[1] < 39 * 16000
     assert points[0] == 0 and points[-1] == len(samples) and points == sorted(points)
+
+
+def talk():
+    words = say("How are you? Fine thanks. Good.")
+    for word, who in zip(words, [0, 0, 0, 1, 1, 0]):
+        word.speaker = who
+    return words
+
+
+def test_speaker_names_survive_the_srt_round_trip():
+    words, names = talk(), ["Sana", "Ali"]
+    srt = to_srt(words, names)
+    assert "Sana: How are you?" in srt and "Ali: Fine thanks." in srt
+    assert words_from_srt(srt, words, names) == words
+
+
+def test_a_wrong_speaker_can_be_corrected():
+    words, names = talk(), ["Sana", "Ali"]
+    fixed = words_from_srt(to_srt(words, names).replace("Ali: Fine", "Sana: Fine"), words, names)
+    assert {w.speaker for w in fixed} == {0}
+
+
+def test_captions_break_when_the_speaker_changes():
+    words = say("and then I yes me too")
+    for word in words[3:]:
+        word.speaker = 1
+    assert lines(group_words(words, 64)) == ["and then I", "yes me too"]
+
+
+def test_ass_names_each_speaker_in_their_colour():
+    style = CaptionStyle(1080, 1920, "Inter", 100, "FF7A45", 5, 100, 100, centre_y=900,
+                         speakers=(("Sana", "FF7A45"), ("Ali", "33CCFF")))
+    events = [line for line in to_ass(talk(), style, 5).splitlines() if line.startswith("Dialogue")]
+    assert "&H457AFF&}Sana{" in events[0] and "&H457AFF&}How" in events[0]
+    assert "&HFFCC33&}Ali{" in events[3] and "&HFFCC33&}Fine" in events[3]

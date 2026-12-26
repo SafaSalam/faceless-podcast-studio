@@ -6,7 +6,7 @@ import re
 import tempfile
 import wave
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -14,12 +14,13 @@ import numpy as np
 from . import StudioError
 from .media import load_audio, run_ffmpeg, split_points
 from .models import fetch
+from .speakers import Turn, combine, find_delay, line_up, turns_from_frames
 
 RATE = 48000
 FRAME = RATE // 50  # 20 ms
 LOUDNESS = -16  # LUFS, what podcast apps ask for
 MUSIC_LOUDNESS = -20
-VOICE_VERSION = 1  # raise when the voice steps change, so saved results are redone
+VOICE_VERSION = 2  # raise when the voice steps change, so saved results are redone
 
 INTRO_ALONE, INTRO_FADE = 5.0, 4.0
 OUTRO_OVERLAP, OUTRO_LENGTH, OUTRO_FADE = 1.5, 14.0, 3.0
@@ -32,6 +33,9 @@ class Cleaned:
     lead: float
     before: float  # seconds of recording
     after: float  # seconds of cleaned voice
+    turns: list[Turn] = field(default_factory=list)  # who speaks in the voice, known only from separate recordings
+    keeps: list[tuple[int, int]] = field(default_factory=list)  # 20 ms frames of the recording left after trimming
+    lined_up: bool = True  # False when separate recordings shared no sound to match
 
 
 def denoise(samples: np.ndarray, progress=lambda stage, fraction: None) -> np.ndarray:
@@ -64,17 +68,21 @@ def denoise(samples: np.ndarray, progress=lambda stage, fraction: None) -> np.nd
 
 
 def shorten_pauses(samples: np.ndarray, longest: float = 0.9, keep: float = 0.7) -> np.ndarray:
-    """Trim pauses over `longest` seconds to `keep`, and the silence at both ends."""
+    return _join(samples, _kept(samples, longest, keep))
+
+
+def _kept(samples: np.ndarray, longest: float = 0.9, keep: float = 0.7) -> list[tuple[int, int]]:
+    """The 20 ms frames left after trimming pauses over `longest` seconds to `keep`, and the silence at both ends."""
     count = len(samples) // FRAME
     if not count:
-        return samples
+        return []
     frames = samples[: count * FRAME].reshape(count, FRAME)
     level = np.array([np.sqrt(np.mean(f.astype(np.float32) ** 2)) for f in frames])
     decibels = 20 * np.log10(level / 32768 + 1e-9)
     # Judged against this voice, and low enough to spare breaths and soft endings.
     loud = np.flatnonzero(decibels > max(np.percentile(decibels, 95) - 38, -70))
     if not len(loud):
-        return samples
+        return [(0, count)]
     margin = round(keep / 2 * 50)
     keeps = []
     begin = max(0, loud[0] - margin)
@@ -83,7 +91,12 @@ def shorten_pauses(samples: np.ndarray, longest: float = 0.9, keep: float = 0.7)
             keeps.append((begin, a + 1 + margin))
             begin = b - margin
     keeps.append((begin, min(count, loud[-1] + 1 + margin)))
+    return [(int(a), int(b)) for a, b in keeps]
 
+
+def _join(samples: np.ndarray, keeps: list[tuple[int, int]]) -> np.ndarray:
+    if not keeps:
+        return samples
     fade = np.linspace(0, 1, FRAME // 2, dtype=np.float32)
     parts = []
     for a, b in keeps:
@@ -164,18 +177,43 @@ def mix(voice: Path, seconds: float, out: Path, intro: Path | None, outro: Path 
     return round(lead, 3)
 
 
+def _together(paths: list[Path], delays: list[float], progress) -> tuple[np.ndarray, np.ndarray, float, bool]:
+    """One clean mix from a recording per person, and who speaks when."""
+    raw = [load_audio(p, RATE) for p in paths]
+    progress("Lining up the recordings", 0)
+    thin = [load_audio(p) for p in paths]
+    found = [find_delay(thin[0], t) for t in thin[1:]]
+    known = list(delays) or [f or 0.0 for f in found]
+    raw = line_up(raw, [0.0, *known], RATE)
+    # Cleaned one at a time, before mixing, so one noisy room does not reach the other voice.
+    raw = [denoise(track, progress) for track in raw]
+    mixed, speaker = combine(raw, RATE, shared_room=any(f is not None for f in found))
+    return mixed, speaker, len(raw[0]) / RATE, bool(delays) or None not in found
+
+
 def clean(audio: Path, out: Path, intro: Path | None = None, outro: Path | None = None,
-          title: str = "", show: str = "", progress=lambda stage, fraction: None) -> Cleaned:
-    """Write `episode.mp3`. The slow voice steps are kept, so changing only the music is quick."""
+          title: str = "", show: str = "", progress=lambda stage, fraction: None,
+          guests: list[Path] = (), guest_delays: list[float] = ()) -> Cleaned:
+    """Write `episode.mp3`. The slow voice steps are kept, so changing only the music is quick.
+
+    `guests` are recordings of the same conversation from other people's microphones.
+    `guest_delays` says how many seconds after `audio` each began; without it they are matched by sound.
+    """
     finished = out / "episode.mp3"
-    if not audio.is_file():
-        raise StudioError(f"No such audio file: {audio}")
-    if finished.resolve() in {p.resolve() for p in (audio, intro, outro) if p}:
+    for path in (audio, *guests):
+        if not path.is_file():
+            raise StudioError(f"No such audio file: {path}")
+    if guest_delays and len(guest_delays) != len(guests):
+        raise StudioError("Give one delay for each guest recording, or none.")
+    if finished.resolve() in {p.resolve() for p in (audio, intro, outro, *guests) if p}:
         raise StudioError(f"{finished} is also the result's name. Rename your file or choose another output folder.")
     work = out / "work"
     voice, notes = work / "voice.flac", work / "voice.json"
     stat = audio.stat()
     source = {"size": stat.st_size, "modified": stat.st_mtime_ns, "version": VOICE_VERSION}
+    if guests:
+        source["guests"] = [[p.stat().st_size, p.stat().st_mtime_ns] for p in guests]
+        source["delays"] = list(guest_delays)
     saved = {}
     if voice.is_file() and notes.is_file():
         try:
@@ -184,9 +222,16 @@ def clean(audio: Path, out: Path, intro: Path | None = None, outro: Path | None 
             pass
     if saved.get("source") != source:
         progress("Reading audio", 0)
-        samples = load_audio(audio, RATE)
-        before = len(samples) / RATE
-        samples = shorten_pauses(denoise(samples, progress))
+        speaker, lined_up = None, True
+        if guests:
+            samples, speaker, before, lined_up = _together([audio, *guests], guest_delays, progress)
+        else:
+            samples = load_audio(audio, RATE)
+            before = len(samples) / RATE
+            samples = denoise(samples, progress)
+        keeps = _kept(samples)
+        samples = _join(samples, keeps)
+        turns = turns_from_frames(np.concatenate([speaker[a:b] for a, b in keeps])) if speaker is not None else []
         work.mkdir(parents=True, exist_ok=True)
         notes.unlink(missing_ok=True)
         progress("Evening out the volume", 0)
@@ -198,8 +243,10 @@ def clean(audio: Path, out: Path, intro: Path | None = None, outro: Path | None 
                 file.setframerate(RATE)
                 file.writeframes(samples.tobytes())
             level_voice(raw, voice)
-        saved = {"source": source, "before": before, "after": len(samples) / RATE}
+        saved = {"source": source, "before": before, "after": len(samples) / RATE,
+                 "turns": [asdict(t) for t in turns], "lined_up": lined_up, "keeps": keeps}
         notes.write_text(json.dumps(saved), encoding="utf-8")
     progress("Finishing the audio", 0)
     lead = mix(voice, saved["after"], finished, intro, outro, title, show)
-    return Cleaned(finished, voice, lead, saved["before"], saved["after"])
+    return Cleaned(finished, voice, lead, saved["before"], saved["after"],
+                   [Turn(**t) for t in saved.get("turns", [])], saved.get("keeps", []), saved.get("lined_up", True))

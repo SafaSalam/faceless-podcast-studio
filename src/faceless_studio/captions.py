@@ -11,6 +11,7 @@ class Word:
     text: str
     start: float
     end: float
+    speaker: int | None = None  # None in solo episodes
 
 
 def ends_sentence(text: str) -> bool:
@@ -48,10 +49,11 @@ def _split_evenly(run: list[Word], max_chars: int, max_words: int) -> list[list[
 
 
 def group_words(words: list[Word], max_chars: int, max_words: int = 99, max_gap: float = 0.8) -> list[list[Word]]:
-    """Split words into captions that never cross a sentence end or a pause."""
+    """Split words into captions that never cross a sentence end, a pause or a change of speaker."""
     runs: list[list[Word]] = []
     for word in words:
-        if runs and not ends_sentence(runs[-1][-1].text) and word.start - runs[-1][-1].end <= max_gap:
+        if (runs and not ends_sentence(runs[-1][-1].text) and word.start - runs[-1][-1].end <= max_gap
+                and word.speaker == runs[-1][-1].speaker):
             runs[-1].append(word)
         else:
             runs.append([word])
@@ -65,11 +67,15 @@ def _srt_time(seconds: float) -> str:
     return f"{ms // 3600000:02}:{ms // 60000 % 60:02}:{ms // 1000 % 60:02},{ms % 1000:03}"
 
 
-def to_srt(words: list[Word]) -> str:
-    blocks = [
-        f"{i}\n{_srt_time(g[0].start)} --> {_srt_time(g[-1].end)}\n{' '.join(w.text for w in g)}\n"
-        for i, g in enumerate(group_words(words, 64), 1)
-    ]
+def to_srt(words: list[Word], names: list[str] = ()) -> str:
+    """Captions as SRT, with "Name: " where the speaker changes."""
+    blocks, talking = [], None
+    for i, g in enumerate(group_words(words, 64), 1):
+        speaker = g[0].speaker
+        label = f"{names[speaker]}: " if speaker is not None and speaker != talking and speaker < len(names) else ""
+        talking = speaker
+        text = " ".join(w.text for w in g)
+        blocks.append(f"{i}\n{_srt_time(g[0].start)} --> {_srt_time(g[-1].end)}\n{label}{text}\n")
     return "\n".join(blocks)
 
 
@@ -97,23 +103,29 @@ def parse_srt(text: str) -> list[tuple[float, float, str]]:
     return sorted(cues)
 
 
-def words_from_srt(text: str, known: list[Word] = ()) -> list[Word]:
+def words_from_srt(text: str, known: list[Word] = (), names: list[str] = ()) -> list[Word]:
     """Read captions, keeping known word times wherever the word count still matches.
 
     Where a caption was reworded, its time is shared out by word length.
+    A "Name: " at the start of a caption applies until the next one.
     """
     result: list[Word] = []
+    speaker = None
     for start, end, content in parse_srt(text):
+        for number, name in enumerate(names):
+            if content.lower().startswith(name.lower() + ":"):
+                speaker, content = number, content[len(name) + 1:].strip()
+                break
         parts = content.split()
         timed = [w for w in known if start - 0.002 <= w.start and w.end <= end + 0.002]
         if len(timed) == len(parts):
-            result += [Word(p, w.start, w.end) for p, w in zip(parts, timed)]
+            result += [Word(p, w.start, w.end, w.speaker if speaker is None else speaker) for p, w in zip(parts, timed)]
             continue
         weight = sum(len(p) + 1 for p in parts)
         at = start
         for part in parts:
             length = (end - start) * (len(part) + 1) / weight
-            result.append(Word(part, at, at + length))
+            result.append(Word(part, at, at + length, speaker))
             at += length
     return result
 
@@ -136,6 +148,7 @@ class CaptionStyle:
     max_words: int = 99
     upper: bool = False
     outline: float = 0
+    speakers: tuple[tuple[str, str], ...] = ()  # name and RRGGBB colour of each
 
 
 def _ass_time(seconds: float) -> str:
@@ -150,7 +163,9 @@ def _ass_text(text: str) -> str:
 
 def to_ass(words: list[Word], style: CaptionStyle, duration: float) -> str:
     """Captions with the word being spoken in the accent colour."""
-    accent = style.accent[4:6] + style.accent[2:4] + style.accent[0:2]
+    def bgr(colour: str) -> str:
+        return colour[4:6] + colour[2:4] + colour[0:2]
+
     head = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: {style.width}
@@ -175,10 +190,15 @@ Format: Layer, Start, End, Style, Text
         limit = groups[n + 1][0].start if n + 1 < len(groups) else duration
         finish = min(group[-1].end + 0.6, limit, duration)
         texts = [_ass_text(w.text.upper() if style.upper else w.text) for w in group]
+        accent, label, speaker = bgr(style.accent), "", group[0].speaker
+        if speaker is not None and speaker < len(style.speakers):
+            name, colour = style.speakers[speaker]
+            accent = bgr(colour)
+            label = f"{{\\fs{round(style.size * 0.55)}\\c&H{accent}&}}{_ass_text(name)}{{\\fs{style.size}\\c&HFFFFFF&}}\\N"
         for i, word in enumerate(group):
             until = group[i + 1].start if i + 1 < len(group) else finish
             if _ass_time(until) == _ass_time(word.start):
                 continue
             line = " ".join(f"{{\\c&H{accent}&}}{t}{{\\c&HFFFFFF&}}" if i == j else t for j, t in enumerate(texts))
-            events.append(f"Dialogue: 0,{_ass_time(word.start)},{_ass_time(until)},Main,{where}{line}")
+            events.append(f"Dialogue: 0,{_ass_time(word.start)},{_ass_time(until)},Main,{where}{label}{line}")
     return head + "\n".join(events) + "\n"

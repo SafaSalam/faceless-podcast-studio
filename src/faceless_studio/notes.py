@@ -227,17 +227,21 @@ def draft(words: list[Word], duration: float, title: str = "", show: str = "") -
     return "\n\n".join(parts) + "\n"
 
 
-def ai_prompt(words: list[Word], duration: float, title: str = "", show: str = "") -> str:
+def ai_prompt(words: list[Word], duration: float, title: str = "", show: str = "", names: list[str] = ()) -> str:
     """A request to paste into any AI chat, with the timed transcript."""
-    timed = []
+    timed, talking = [], None
     for group in sentences(words):
         text = " ".join(w.text for w in group)
         # One line per few sentences keeps the prompt short but chapter times exact.
-        if timed and len(timed[-1][1]) + len(text) < 160:
+        speaker = group[0].speaker
+        changed = speaker != talking and speaker is not None and speaker < len(names)
+        if changed:
+            talking, text = speaker, f"{names[speaker]}: {text}"
+        if timed and not changed and len(timed[-1][1]) + len(text) < 160:
             timed[-1][1] += " " + text
         else:
             timed.append([group[0].start, text])
-    known = "".join(f"{label}: {value}\n" for label, value in (("Podcast", show), ("Working title", title)) if value)
+    known = "".join(f"{label}: {value}\n" for label, value in (("Podcast", show), ("Working title", title), ("Speakers", ", ".join(names))) if value)
     chapter_rule = (
         "3. Chapters, one per line, like \"4:10 Coffee and caffeine\". The first must be 0:00. Use at least three, each at "
         "least 10 seconds long. Use only times that appear in the transcript, and start each where its topic begins.\n"
@@ -258,12 +262,12 @@ Transcript:
 """ + "\n".join(f"[{clock(at)}] {text}" for at, text in timed) + "\n"
 
 
-def write_notes(out: Path, words: list[Word], duration: float, title: str, show: str) -> bool:
+def write_notes(out: Path, words: list[Word], duration: float, title: str, show: str, names: list[str] = ()) -> bool:
     """Write the notes and the prompt. Notes the person has edited are left alone.
 
     Returns True when a newer draft was set aside in `show-notes-new.txt`.
     """
-    (out / "ai-prompt.txt").write_text(ai_prompt(words, duration, title, show), encoding="utf-8")
+    (out / "ai-prompt.txt").write_text(ai_prompt(words, duration, title, show, names), encoding="utf-8")
     text = draft(words, duration, title, show)
     notes, new, ours = out / "show-notes.txt", out / "show-notes-new.txt", out / "work" / "show-notes.txt"
     previous = ours.read_text(encoding="utf-8") if ours.is_file() else None

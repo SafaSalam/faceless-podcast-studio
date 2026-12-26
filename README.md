@@ -10,7 +10,7 @@ You give it an audio file. It gives you:
 - **Show notes** (`show-notes.txt`): title ideas, a description, chapters and hashtags to edit and paste into YouTube or Spotify
 - **Captions and a transcript** (`captions.srt`, `transcript.txt`)
 
-It is free and runs on your own computer. Your recording is never uploaded. The internet is only needed to install it and to download the speech models once (about 500 MB).
+It is free and runs on your own computer. Your recording is never uploaded. The internet is only needed to install it and to download the speech models once (about 550 MB).
 
 ## Install
 
@@ -46,6 +46,16 @@ If the `faceless` command is not found, use `python -m faceless_studio.cli studi
 faceless make episode.mp3 --title "Why your phone keeps winning" --show "The Quiet Hour" --cover cover.jpg
 ```
 
+With a guest, on one recording or with a file from each person:
+
+```bash
+faceless make episode.mp3 --speakers "Sana, Ali" --clean
+```
+
+```bash
+faceless make sana.m4a --guest ali.m4a --speakers "Sana, Ali"
+```
+
 To only clean up the audio, without making videos:
 
 ```bash
@@ -59,6 +69,9 @@ For the show notes and captions without any videos, add `--clips 0 --no-full`.
 | `--clean` | Clean up the sound before making the videos |
 | `--intro theme.mp3` | Open with music, which fades under your voice (also turns on cleaning) |
 | `--outro theme.mp3` | Close with music (also turns on cleaning) |
+| `--speakers "Sana, Ali"` | Name the speakers in the captions, in the order they first speak |
+| `--guest ali.m4a` | A guest's own recording of the same conversation; can be repeated (also turns on cleaning) |
+| `--guest-delay 2.5` | Seconds after yours that the guest's recording began, if lining up by sound fails |
 | `--clips 5` | How many clips to pick (default 3) |
 | `--clip 1:20-1:55` | Cut this exact clip instead, using times in the finished episode; can be repeated |
 | `--no-full` | Skip the full-length video |
@@ -75,6 +88,9 @@ For the show notes and captions without any videos, add `--clips 0 --no-full`.
 - **Show notes are a rough draft.** They are picked from your own words with simple rules, in English only. Saying "now let's talk about..." when you change topic gives much better chapters. Episodes under two minutes get no chapters.
 - **For better writing,** paste `ai-prompt.txt` into Claude or any AI chat. It works in other languages too. It contains your whole transcript, so pasting it shares your words with that service.
 - **Your edits are safe.** Edited show notes are never overwritten; a newer draft goes to `show-notes-new.txt`.
+- **Recording a guest.** One recording each gives the best result, because the tool then knows exactly who is speaking. With a single recording it recognises voices, and can mix people up when they talk over each other or swap quickly.
+- **Lining up two recordings.** Phones in the same room are matched by sound. Headset recordings from a call share no sound, so they are assumed to start together; use `--guest-delay` if they did not.
+- **Wrong name on a line?** In the captions, `Ali:` marks who speaks from there on. Add or change names there and make the videos again. If all the names are swapped, swap them in `--speakers`.
 - **Check the clips.** They are picked with simple rules, such as opening on a question and ending on a full sentence. The tool does not understand your topic, so use exact times when you know the best moment.
 - **Other languages.** Languages outside the two models, such as Urdu, need captions you supply with `--captions`.
 - **Speed.** A 10-minute episode took about 3 minutes on a 4-core machine.
@@ -91,4 +107,4 @@ pytest
 
 ## Credits
 
-Noise removal uses the [DPDFNet](https://github.com/ceva-ip/DPDFNet) model, and speech recognition uses NVIDIA's Parakeet TDT models (CC BY 4.0), both through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx). The bundled [Inter](https://github.com/rsms/inter) font is under the SIL Open Font License.
+Noise removal uses the [DPDFNet](https://github.com/ceva-ip/DPDFNet) model, speakers are recognised with pyannote segmentation and 3D-Speaker models, and speech recognition uses NVIDIA's Parakeet TDT models (CC BY 4.0), all through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx). The bundled [Inter](https://github.com/rsms/inter) font is under the SIL Open Font License.

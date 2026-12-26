@@ -29,7 +29,8 @@ class Clip:
 def sentences(words: list[Word], max_gap: float = 1.2) -> list[list[Word]]:
     result: list[list[Word]] = []
     for word in words:
-        if result and not ends_sentence(result[-1][-1].text) and word.start - result[-1][-1].end <= max_gap:
+        if (result and not ends_sentence(result[-1][-1].text) and word.start - result[-1][-1].end <= max_gap
+                and word.speaker == result[-1][-1].speaker):
             result[-1].append(word)
         else:
             result.append([word])
@@ -116,5 +117,5 @@ def parse_clip(text: str, words: list[Word], duration: float) -> Clip:
 
 def words_between(words: list[Word], start: float, end: float) -> list[Word]:
     """Words mostly inside the range, timed from its start."""
-    return [Word(w.text, max(0, w.start - start), min(end, w.end) - start)
+    return [Word(w.text, max(0, w.start - start), min(end, w.end) - start, w.speaker)
             for w in words if start <= (w.start + w.end) / 2 < end]
