@@ -14,7 +14,7 @@ from .artwork import FONTS
 from .captions import parse_srt
 from .pipeline import Options, make
 
-TYPES = {".mp4": "video/mp4", ".srt": "text/plain; charset=utf-8", ".txt": "text/plain; charset=utf-8"}
+TYPES = {".mp4": "video/mp4", ".mp3": "audio/mpeg", ".srt": "text/plain; charset=utf-8", ".txt": "text/plain; charset=utf-8"}
 MAX_JSON = 20 << 20
 
 
@@ -23,13 +23,16 @@ class Episode:
         self.folder = folder
         self.audio: Path | None = None
         self.cover: Path | None = None
+        self.intro: Path | None = None
+        self.outro: Path | None = None
         self.settings: dict = {}
         self.state = "new"  # new, working, done, failed
         self.stage, self.fraction, self.error, self.clips = "", 0.0, "", []
+        self.trimmed: dict | None = None
 
     def status(self) -> dict:
         return {"state": self.state, "stage": self.stage, "fraction": self.fraction, "error": self.error,
-                "clips": self.clips, "full": self.state == "done" and (self.folder / "full.mp4").is_file(),
+                "clips": self.clips, "audio": self.trimmed, "full": self.state == "done" and (self.folder / "full.mp4").is_file(),
                 "folder": str(self.folder)}
 
 
@@ -64,8 +67,10 @@ class Studio(ThreadingHTTPServer):
                     s = episode.settings
                     result = self.maker(Options(
                         episode.audio, episode.folder, s.get("title", ""), s.get("show", ""), episode.cover,
-                        clips=s["clips"], clip_times=s["clip_times"], full=s["full"]), report)
-                    episode.clips, episode.state = result["clips"], "done"
+                        clips=s["clips"], clip_times=s["clip_times"], full=s["full"],
+                        clean=s["clean"], intro=episode.intro if s["clean"] else None,
+                        outro=episode.outro if s["clean"] else None), report)
+                    episode.clips, episode.trimmed, episode.state = result["clips"], result["audio"], "done"
                 except StudioError as error:
                     episode.error, episode.state = str(error), "failed"
                 except Exception as error:  # the page must hear about it, whatever it was
@@ -157,11 +162,11 @@ class Handler(BaseHTTPRequestHandler):
         match self.command, rest:
             case "GET", []:
                 return self.json(episode.status())
-            case "PUT", [("audio" | "cover") as kind]:
+            case "PUT", [("audio" | "cover" | "intro" | "outro") as kind]:
                 return self.upload(episode, kind, query.get("name", [""])[0])
             case "POST", ["make"]:
                 return self.make(episode)
-            case "GET", ["files", name] if re.fullmatch(r"full\.mp4|clip-\d+\.mp4|captions\.srt|transcript\.txt", name):
+            case "GET", ["files", name] if re.fullmatch(r"full\.mp4|episode\.mp3|clip-\d+\.mp4|captions\.srt|transcript\.txt", name):
                 path = episode.folder / name
                 if path.is_file():
                     return self.send_file(path, "download" in query)
@@ -199,8 +204,13 @@ class Handler(BaseHTTPRequestHandler):
             text = str(data["captions"])
             parse_srt(text)  # complain before replacing the good captions
             (episode.folder / "captions.srt").write_text(text, encoding="utf-8")
+        without = data.get("without")
+        for kind in ("cover", "intro", "outro"):  # files the person has since taken off the page
+            if isinstance(without, list) and kind in without:
+                setattr(episode, kind, None)
         episode.settings = {"title": str(data.get("title", ""))[:200], "show": str(data.get("show", ""))[:200],
-                            "clips": clips, "clip_times": times, "full": bool(data.get("full", True))}
+                            "clips": clips, "clip_times": times, "full": bool(data.get("full", True)),
+                            "clean": bool(data.get("clean", False))}
         if not episode.settings["full"]:
             (episode.folder / "full.mp4").unlink(missing_ok=True)
         self.server.start(episode)
