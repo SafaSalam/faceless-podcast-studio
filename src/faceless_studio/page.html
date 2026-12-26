@@ -26,12 +26,13 @@ label.field { display: block; font-size: 14px }
 .field input, .field select, textarea { display: block; width: 100%; margin-top: 6px; padding: 11px 12px; font: inherit; font-size: 16px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 8px }
 textarea { height: 320px; font: 14px/1.5 ui-monospace, monospace; resize: vertical }
 :is(input, select, textarea, button, a):focus-visible { outline: 3px solid var(--accent); outline-offset: 2px }
-.check { display: flex; gap: 10px; align-items: center; margin-bottom: 24px } .check input { width: 20px; height: 20px; accent-color: var(--accent) }
+.check { display: flex; gap: 10px; align-items: center; margin-bottom: 24px } .check input { width: 20px; height: 20px; flex: none; accent-color: var(--accent) }
 button { font: 800 17px Inter, sans-serif; color: var(--ink); background: var(--accent); border: 0; border-radius: 10px; padding: 14px 26px; cursor: pointer }
 button:hover { filter: brightness(1.1) } button:disabled { opacity: .5; cursor: default }
 a { color: var(--accent) }
 progress { width: 100%; height: 10px; accent-color: var(--accent) }
 .error { color: #ffb4a0; white-space: pre-wrap; margin-top: 16px }
+audio { width: 100%; margin-bottom: 8px }
 video { width: 100%; display: block; border-radius: 12px; background: #000; margin-bottom: 8px }
 .clips { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 24px }
 .clips video { aspect-ratio: 9/16 }
@@ -47,7 +48,12 @@ video { width: 100%; display: block; border-radius: 12px; background: #000; marg
     <label class="field">Podcast name<input id="show" maxlength="200"></label>
     <label class="field">Cover art (optional)<input type="file" id="cover" accept="image/jpeg,image/png,image/webp"></label>
     <label class="field">Short clips to pick<select id="clips"><option>0<option>1<option>2<option selected>3<option>4<option>5<option>8</select></label>
-    <label class="field">Or cut exact times<input id="times" placeholder="1:20-1:55, 4:10-4:48"></label>
+    <label class="field">Or cut exact times in the finished episode<input id="times" placeholder="1:20-1:55, 4:10-4:48"></label>
+  </div>
+  <label class="check"><input type="checkbox" id="clean" checked><span>Clean up the sound<br><span class="soft">Removes background noise and long pauses, and evens out the volume. Turn it off if music plays during your recording.</span></span></label>
+  <div class="grid" id="music">
+    <label class="field">Intro music (optional)<input type="file" id="intro" accept="audio/*"></label>
+    <label class="field">Outro music (optional)<input type="file" id="outro" accept="audio/*"></label>
   </div>
   <label class="check"><input type="checkbox" id="full" checked>Make the full-length video too</label>
   <button id="go">Make videos</button>
@@ -55,8 +61,9 @@ video { width: 100%; display: block; border-radius: 12px; background: #000; marg
 <p class="error" id="error" role="alert" hidden></p>
 <section id="working" hidden><h2 id="stage" aria-live="polite"></h2><progress id="bar" max="1"></progress><p class="soft">Keep this page and the terminal window open.</p></section>
 <section id="done" hidden>
-  <h2>Your videos</h2>
+  <h2>Your episode</h2>
   <p class="soft">Saved in <span id="folder"></span></p>
+  <div id="audioBox"></div>
   <div id="fullBox"></div>
   <div class="clips" id="clipBox"></div>
   <h2>Fix the captions</h2>
@@ -68,7 +75,7 @@ video { width: 100%; display: block; border-radius: 12px; background: #000; marg
 </main>
 <script>
 const $ = id => document.getElementById(id);
-let id = null, sentAudio = null, sentCover = null;
+let id = null, sentAudio = null, sent = {};
 
 async function call(method, path, body) {
   const raw = body instanceof Blob;
@@ -81,26 +88,30 @@ async function call(method, path, body) {
 }
 function fail(e) { $('error').textContent = e.message; $('error').hidden = false; }
 function busy(on) { $('go').disabled = $('again').disabled = on; $('working').hidden = !on; if (on) { $('error').hidden = true; } }
-function settings() { return { title: $('title').value, show: $('show').value, clips: $('clips').value, clip_times: $('times').value, full: $('full').checked }; }
+function settings() { return { title: $('title').value, show: $('show').value, clips: $('clips').value, clip_times: $('times').value, full: $('full').checked, clean: $('clean').checked }; }
 function stage(text, fraction) { if ($('stage').textContent !== text) $('stage').textContent = text; $('bar').value = fraction; }
 
 async function run(captions) {
-  const audio = $('audio').files[0], cover = $('cover').files[0];
+  const audio = $('audio').files[0];
   if (!audio) return fail(Error('Add a recording first.'));
   busy(true);
   try {
     if (audio !== sentAudio) {
       id = (await call('POST', '/episodes', { title: $('title').value || audio.name.replace(/\.\w+$/, '') })).id;
-      sentCover = null; captions = undefined; $('done').hidden = true;
+      sent = {}; captions = undefined; $('done').hidden = true;
       stage('Copying your recording', 0);
       await call('PUT', `/episodes/${id}/audio?name=${encodeURIComponent(audio.name)}`, audio);
       sentAudio = audio;
     }
-    if (cover && cover !== sentCover) {
-      await call('PUT', `/episodes/${id}/cover?name=${encodeURIComponent(cover.name)}`, cover);
-      sentCover = cover;
+    for (const kind of ['cover', 'intro', 'outro']) {
+      const file = $(kind).files[0];
+      if (!file) delete sent[kind];
+      if (!file || file === sent[kind]) continue;
+      await call('PUT', `/episodes/${id}/${kind}?name=${encodeURIComponent(file.name)}`, file);
+      sent[kind] = file;
     }
     const wanted = settings();
+    wanted.without = ['cover', 'intro', 'outro'].filter(kind => !$(kind).files[0]);
     if (captions !== undefined) wanted.captions = captions;
     await call('POST', `/episodes/${id}/make`, wanted);
     let s;
@@ -113,8 +124,8 @@ async function run(captions) {
   } catch (e) { fail(e); }
   busy(false);
 }
-function video(name, label) {
-  const box = document.createElement('div'), v = document.createElement('video'), p = document.createElement('p'), a = document.createElement('a');
+function player(name, label, tag = 'video') {
+  const box = document.createElement('div'), v = document.createElement(tag), p = document.createElement('p'), a = document.createElement('a');
   const src = `/episodes/${id}/files/${name}`;
   v.controls = true; v.preload = 'metadata'; v.src = `${src}?t=${Date.now()}`;
   p.className = 'soft'; p.textContent = label;
@@ -124,15 +135,18 @@ function video(name, label) {
 const clock = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
 async function show(s) {
   $('folder').textContent = s.folder;
-  $('fullBox').replaceChildren(...(s.full ? [video('full.mp4', 'Full episode')] : []));
+  $('audioBox').replaceChildren(...(s.audio ? [player('episode.mp3', `Finished audio for Spotify and Apple Podcasts. Trimming long pauses took the recording from ${clock(s.audio.before)} to ${clock(s.audio.after)}.`, 'audio')] : []));
+  $('audioBox').style.marginBottom = '32px';
+  $('fullBox').replaceChildren(...(s.full ? [player('full.mp4', 'Full episode')] : []));
   $('fullBox').style.marginBottom = '32px';
-  $('clipBox').replaceChildren(...s.clips.map((c, i) => video(`clip-${i + 1}.mp4`, `${clock(c.start)} to ${clock(c.end)}. ${c.text}`)));
+  $('clipBox').replaceChildren(...s.clips.map((c, i) => player(`clip-${i + 1}.mp4`, `${clock(c.start)} to ${clock(c.end)}. ${c.text}`)));
   $('srt').value = await (await fetch(`/episodes/${id}/files/captions.srt`)).text();
   $('srt').scrollTop = 0;
   $('srtLink').href = `/episodes/${id}/files/captions.srt?download=1`;
   $('txtLink').href = `/episodes/${id}/files/transcript.txt?download=1`;
   $('done').hidden = false;
 }
+$('clean').onchange = () => { $('music').hidden = !$('clean').checked; };
 $('form').onsubmit = e => { e.preventDefault(); run(); };
 $('again').onclick = () => run($('srt').value);
 $('audio').onchange = () => {

@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 from . import StudioError
+from .clean import clean
 from .pipeline import Options, make
 from .transcribe import MODELS
 
@@ -18,10 +19,17 @@ def build_parser() -> argparse.ArgumentParser:
     page.add_argument("--folder", type=Path, default=Path.home() / "Faceless Podcasts", help="where episodes are saved")
     page.add_argument("--no-browser", action="store_true", help="only print the address")
 
+    tidy = commands.add_parser("clean", help="only clean up a recording, without making videos")
     run = commands.add_parser("make", help="make videos from a recording")
-    run.add_argument("audio", type=Path, help="your recording (mp3, m4a, wav, ...)")
-    run.add_argument("--title", default="", help="episode title")
-    run.add_argument("--show", default="", help="podcast name")
+    for command in (tidy, run):
+        command.add_argument("audio", type=Path, help="your recording (mp3, m4a, wav, ...)")
+        command.add_argument("--title", default="", help="episode title")
+        command.add_argument("--show", default="", help="podcast name")
+        command.add_argument("--intro", type=Path, metavar="MUSIC", help="music to open with")
+        command.add_argument("--outro", type=Path, metavar="MUSIC", help="music to close with")
+        command.add_argument("--out", type=Path, help="output folder (default: <recording>-videos)")
+    run.add_argument("--clean", action="store_true",
+                     help="remove noise and long pauses and even out the volume (always on with music)")
     run.add_argument("--cover", type=Path, help="cover art (jpg or png)")
     run.add_argument("--accent", help="highlight colour like #FF7A45 (default: taken from the cover)")
     run.add_argument("--clips", type=int, default=3, help="how many clips to pick (default 3, 0 for none)")
@@ -30,7 +38,6 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--captions", type=Path, metavar="FILE.srt", help="use these captions, in any language")
     run.add_argument("--model", choices=MODELS, default="english", help="speech model (european covers 25 languages)")
     run.add_argument("--fresh", action="store_true", help="redo the captions, discarding corrections")
-    run.add_argument("--out", type=Path, help="output folder (default: <recording>-videos)")
     return parser
 
 
@@ -49,6 +56,10 @@ def clock(seconds: float) -> str:
     return f"{int(seconds) // 60}:{int(seconds) % 60:02}"
 
 
+def shortened(before: float, after: float) -> str:
+    return f"Trimming long pauses took the recording from {clock(before)} to {clock(after)}."
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
@@ -58,8 +69,14 @@ def main(argv: list[str] | None = None) -> int:
             serve(args.folder, args.port, not args.no_browser)
             return 0
         out = args.out or args.audio.with_name(args.audio.stem + "-videos")
+        if args.command == "clean":
+            done = clean(args.audio, out, args.intro, args.outro, args.title, args.show, show_progress)
+            print(f"\nDone. Your episode is {done.audio}", file=sys.stderr)
+            print(shortened(done.before, done.after), file=sys.stderr)
+            return 0
         result = make(Options(args.audio, out, args.title, args.show, args.cover, args.accent, args.clips, args.clip,
-                              not args.no_full, args.captions, args.model, args.fresh), show_progress)
+                              not args.no_full, args.captions, args.model, args.fresh,
+                              args.clean, args.intro, args.outro), show_progress)
     except StudioError as error:
         print(f"\nError: {error}", file=sys.stderr)
         return 1
@@ -67,6 +84,8 @@ def main(argv: list[str] | None = None) -> int:
         print("\nStopped.", file=sys.stderr)
         return 130
     print(f"\nDone. Your files are in {out}", file=sys.stderr)
+    if result["audio"]:
+        print(f"  episode.mp3 is ready for podcast apps. {shortened(**result['audio'])}", file=sys.stderr)
     for number, clip in enumerate(result["clips"], 1):
         print(f"  clip-{number}.mp4  {clock(clip['start'])}-{clock(clip['end'])}  {clip['text']}")
     print(f"\nWrong word? Fix it in {out / 'captions.srt'} and run the same command again.", file=sys.stderr)

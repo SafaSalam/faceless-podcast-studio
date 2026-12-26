@@ -6,9 +6,10 @@ You give it an audio file. It gives you:
 
 - **A full-length video** (1920x1080) for YouTube, with your cover art, a moving waveform and captions that follow your voice
 - **Short vertical clips** (1080x1920) for TikTok, Reels and Shorts, with large captions
+- **A cleaned-up audio file** (`episode.mp3`) for Spotify and Apple Podcasts, with background noise and long pauses removed, even volume, and your intro and outro music
 - **Captions and a transcript** (`captions.srt`, `transcript.txt`)
 
-It is free and runs on your own computer. Your recording is never uploaded. The internet is only needed to install it and to download the caption model once (about 480 MB).
+It is free and runs on your own computer. Your recording is never uploaded. The internet is only needed to install it and to download the speech models once (about 500 MB).
 
 ## Install
 
@@ -44,10 +45,19 @@ If the `faceless` command is not found, use `python -m faceless_studio.cli studi
 faceless make episode.mp3 --title "Why your phone keeps winning" --show "The Quiet Hour" --cover cover.jpg
 ```
 
+To only clean up the audio, without making videos:
+
+```bash
+faceless clean episode.mp3 --intro theme.mp3 --outro theme.mp3
+```
+
 | Option | What it does |
 | --- | --- |
+| `--clean` | Clean up the sound before making the videos |
+| `--intro theme.mp3` | Open with music, which fades under your voice (also turns on cleaning) |
+| `--outro theme.mp3` | Close with music (also turns on cleaning) |
 | `--clips 5` | How many clips to pick (default 3) |
-| `--clip 1:20-1:55` | Cut this exact clip instead; can be repeated |
+| `--clip 1:20-1:55` | Cut this exact clip instead, using times in the finished episode; can be repeated |
 | `--no-full` | Skip the full-length video |
 | `--accent "#FF7A45"` | Highlight colour (default: taken from your cover) |
 | `--model european` | For 25 European languages instead of English only |
@@ -57,6 +67,8 @@ faceless make episode.mp3 --title "Why your phone keeps winning" --show "The Qui
 ## Good to know
 
 - **Fix wrong words.** Correct them on the page, or edit `captions.srt` and run the same command again. Your corrections are kept.
+- **Listen before you publish.** Cleaning works best on steady noise such as fans, traffic and hum. It treats music in the recording as noise, so add music with `--intro` and `--outro` instead.
+- **Use music you have the rights to.** Platforms can mute or remove episodes with copyrighted songs.
 - **Check the clips.** They are picked with simple rules, such as opening on a question and ending on a full sentence. The tool does not understand your topic, so use exact times when you know the best moment.
 - **Other languages.** Languages outside the two models, such as Urdu, need captions you supply with `--captions`.
 - **Speed.** A 10-minute episode took about 3 minutes on a 4-core machine.
@@ -73,4 +85,4 @@ pytest
 
 ## Credits
 
-Speech recognition uses NVIDIA's Parakeet TDT models (CC BY 4.0) through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx). The bundled [Inter](https://github.com/rsms/inter) font is under the SIL Open Font License.
+Noise removal uses the [DPDFNet](https://github.com/ceva-ip/DPDFNet) model, and speech recognition uses NVIDIA's Parakeet TDT models (CC BY 4.0), both through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx). The bundled [Inter](https://github.com/rsms/inter) font is under the SIL Open Font License.

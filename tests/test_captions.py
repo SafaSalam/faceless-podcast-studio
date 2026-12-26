@@ -2,7 +2,8 @@ import pytest
 
 from faceless_studio import StudioError
 from faceless_studio.captions import CaptionStyle, Word, group_words, parse_srt, to_ass, to_srt, words_from_srt
-from faceless_studio.transcribe import split_points, tokens_to_words
+from faceless_studio.media import split_points
+from faceless_studio.transcribe import tokens_to_words
 
 
 def say(text, start=0.0, each=0.3):
