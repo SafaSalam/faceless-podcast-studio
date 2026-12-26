@@ -20,7 +20,7 @@ def studio(tmp_path):
         (options.out / "full.mp4").write_bytes(b"0123456789")
         if not (options.out / "captions.srt").exists():
             (options.out / "captions.srt").write_text(SRT)
-        return {"clips": []}
+        return {"clips": [], "audio": {"before": 9, "after": 7} if options.clean else None}
 
     server = Studio(tmp_path / "episodes", 0, maker)
     server.seen = seen
@@ -89,3 +89,17 @@ def test_other_sites_and_other_files_are_refused(studio):
 def test_make_needs_a_recording(studio):
     base = "/episodes/" + json.loads(call(studio, "POST", "/episodes", {})[1])["id"]
     assert call(studio, "POST", base + "/make", {})[0] == 400
+
+
+def test_cleaning_and_music_reach_the_maker(studio):
+    base = begin(studio)
+    assert call(studio, "PUT", base + "/intro?name=theme.mp3", b"tune")[0] == 200
+    call(studio, "POST", base + "/make", {"clean": True})
+    assert finished(studio, base)["audio"] == {"before": 9, "after": 7}
+    assert studio.seen[0].clean and studio.seen[0].intro.name == "intro.mp3" and studio.seen[0].outro is None
+    call(studio, "POST", base + "/make", {"clean": False})
+    assert finished(studio, base)["audio"] is None
+    assert not studio.seen[1].clean and studio.seen[1].intro is None
+    call(studio, "POST", base + "/make", {"clean": True, "without": ["intro"]})
+    finished(studio, base)
+    assert studio.seen[2].clean and studio.seen[2].intro is None
