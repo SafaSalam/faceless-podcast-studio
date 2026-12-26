@@ -7,6 +7,7 @@ You give it an audio file. It gives you:
 - **A full-length video** (1920x1080) for YouTube, with your cover art, a moving waveform and captions that follow your voice
 - **Short vertical clips** (1080x1920) for TikTok, Reels and Shorts, with large captions
 - **A cleaned-up audio file** (`episode.mp3`) for Spotify and Apple Podcasts, with background noise and long pauses removed, even volume, and your intro and outro music
+- **Show notes** (`show-notes.txt`): title ideas, a description, chapters and hashtags to edit and paste into YouTube or Spotify
 - **Captions and a transcript** (`captions.srt`, `transcript.txt`)
 
 It is free and runs on your own computer. Your recording is never uploaded. The internet is only needed to install it and to download the speech models once (about 500 MB).
@@ -51,6 +52,8 @@ To only clean up the audio, without making videos:
 faceless clean episode.mp3 --intro theme.mp3 --outro theme.mp3
 ```
 
+For the show notes and captions without any videos, add `--clips 0 --no-full`.
+
 | Option | What it does |
 | --- | --- |
 | `--clean` | Clean up the sound before making the videos |
@@ -69,6 +72,9 @@ faceless clean episode.mp3 --intro theme.mp3 --outro theme.mp3
 - **Fix wrong words.** Correct them on the page, or edit `captions.srt` and run the same command again. Your corrections are kept.
 - **Listen before you publish.** Cleaning works best on steady noise such as fans, traffic and hum. It treats music in the recording as noise, so add music with `--intro` and `--outro` instead.
 - **Use music you have the rights to.** Platforms can mute or remove episodes with copyrighted songs.
+- **Show notes are a rough draft.** They are picked from your own words with simple rules, in English only. Saying "now let's talk about..." when you change topic gives much better chapters. Episodes under two minutes get no chapters.
+- **For better writing,** paste `ai-prompt.txt` into Claude or any AI chat. It works in other languages too. It contains your whole transcript, so pasting it shares your words with that service.
+- **Your edits are safe.** Edited show notes are never overwritten; a newer draft goes to `show-notes-new.txt`.
 - **Check the clips.** They are picked with simple rules, such as opening on a question and ending on a full sentence. The tool does not understand your topic, so use exact times when you know the best moment.
 - **Other languages.** Languages outside the two models, such as Urdu, need captions you supply with `--captions`.
 - **Speed.** A 10-minute episode took about 3 minutes on a 4-core machine.
