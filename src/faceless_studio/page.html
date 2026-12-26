@@ -24,6 +24,7 @@ p { margin: 0 0 12px } .soft { color: var(--soft); font-size: 14px }
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 20px; margin: 24px 0 }
 label.field { display: block; font-size: 14px }
 .field input, .field select, textarea { display: block; width: 100%; margin-top: 6px; padding: 11px 12px; font: inherit; font-size: 16px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 8px }
+fieldset { border: 1px solid var(--line); border-radius: 12px; padding: 8px 20px 12px; margin: 0 0 24px } legend { padding: 0 8px; font-weight: 800 } fieldset .grid { margin: 12px 0 }
 textarea { height: 320px; font: 14px/1.5 ui-monospace, monospace; resize: vertical }
 :is(input, select, textarea, button, a):focus-visible { outline: 3px solid var(--accent); outline-offset: 2px }
 .check { display: flex; gap: 10px; align-items: center; margin-bottom: 24px } .check input { width: 20px; height: 20px; flex: none; accent-color: var(--accent) }
@@ -51,6 +52,16 @@ video { width: 100%; display: block; border-radius: 12px; background: #000; marg
     <label class="field">Short clips to pick<select id="clips"><option>0<option>1<option>2<option selected>3<option>4<option>5<option>8</select></label>
     <label class="field">Or cut exact times in the finished episode<input id="times" placeholder="1:20-1:55, 4:10-4:48"></label>
   </div>
+  <fieldset>
+    <legend>Guests</legend>
+    <p class="soft">Talking alone? Skip this part.</p>
+    <div class="grid">
+      <label class="field">Everyone's names<input id="speakers" maxlength="400" placeholder="Sana, Ali" aria-describedby="order"></label>
+      <label class="field">Guest's own recording (optional)<input type="file" id="guest" accept="audio/*,video/*,.m4a,.mp3,.wav"></label>
+      <label class="field" id="delayBox" hidden>Guest started recording later by (seconds)<input id="delay" inputmode="decimal" placeholder="Worked out for you"></label>
+    </div>
+    <p class="soft" id="order">List names in the order people first speak. If your guest recorded separately, put your name first. Names in the wrong order? Swap them and press Make videos again.</p>
+  </fieldset>
   <label class="check"><input type="checkbox" id="clean" checked><span>Clean up the sound<br><span class="soft">Removes background noise and long pauses, and evens out the volume. Turn it off if music plays during your recording.</span></span></label>
   <div class="grid" id="music">
     <label class="field">Intro music (optional)<input type="file" id="intro" accept="audio/*"></label>
@@ -64,6 +75,7 @@ video { width: 100%; display: block; border-radius: 12px; background: #000; marg
 <section id="done" hidden>
   <h2>Your episode</h2>
   <p class="soft">Saved in <span id="folder"></span></p>
+  <p id="apart" hidden>The two recordings shared no sound to match, so they were started together. If your guest answers too early or too late, fill in how much later they started recording, then make the videos again.</p>
   <div id="audioBox"></div>
   <div id="fullBox"></div>
   <div class="clips" id="clipBox"></div>
@@ -74,7 +86,7 @@ video { width: 100%; display: block; border-radius: 12px; background: #000; marg
   <p style="margin-top:16px"><button type="button" class="quiet" id="copyNotes">Copy show notes</button> <button type="button" class="quiet" id="copyPrompt">Copy AI prompt</button> <span class="soft" id="noteState" role="status"></span></p>
   <p class="soft">For better writing, press Copy AI prompt and paste it into Claude or any AI chat. It includes your transcript, so it sends your words to that service.</p>
   <h2>Fix the captions</h2>
-  <p>Correct any wrong words below, leaving the time lines alone. Then make the videos again.</p>
+  <p>Correct any wrong words below, leaving the time lines alone. With guests, a name and colon such as <b>Ali:</b> marks who speaks from there on, so you can fix those too. Then make the videos again.</p>
   <textarea id="srt" aria-label="Captions" spellcheck="true"></textarea>
   <p style="margin-top:16px"><button id="again" type="button">Save and remake videos</button></p>
   <p><a id="srtLink">Download captions</a> &nbsp; <a id="txtLink">Download transcript</a></p>
@@ -95,7 +107,7 @@ async function call(method, path, body) {
 }
 function fail(e) { $('error').textContent = e.message; $('error').hidden = false; }
 function busy(on) { $('go').disabled = $('again').disabled = on; $('working').hidden = !on; if (on) { $('error').hidden = true; } }
-function settings() { return { title: $('title').value, show: $('show').value, clips: $('clips').value, clip_times: $('times').value, full: $('full').checked, clean: $('clean').checked }; }
+function settings() { return { title: $('title').value, show: $('show').value, clips: $('clips').value, clip_times: $('times').value, full: $('full').checked, clean: $('clean').checked, speakers: $('speakers').value, guest_delay: $('delay').value }; }
 function stage(text, fraction) { if ($('stage').textContent !== text) $('stage').textContent = text; $('bar').value = fraction; }
 
 async function run(captions) {
@@ -111,7 +123,7 @@ async function run(captions) {
       await call('PUT', `/episodes/${id}/audio?name=${encodeURIComponent(audio.name)}`, audio);
       sentAudio = audio;
     }
-    for (const kind of ['cover', 'intro', 'outro']) {
+    for (const kind of ['cover', 'intro', 'outro', 'guest']) {
       const file = $(kind).files[0];
       if (!file) delete sent[kind];
       if (!file || file === sent[kind]) continue;
@@ -119,7 +131,7 @@ async function run(captions) {
       sent[kind] = file;
     }
     const wanted = settings();
-    wanted.without = ['cover', 'intro', 'outro'].filter(kind => !$(kind).files[0]);
+    wanted.without = ['cover', 'intro', 'outro', 'guest'].filter(kind => !$(kind).files[0]);
     if (captions !== undefined) wanted.captions = captions;
     await call('POST', `/episodes/${id}/make`, wanted);
     let s;
@@ -160,6 +172,7 @@ async function show(s) {
   $('fullBox').style.marginBottom = '32px';
   $('clipBox').replaceChildren(...s.clips.map((c, i) => player(`clip-${i + 1}.mp4`, `${clock(c.start)} to ${clock(c.end)}. ${c.text}`)));
   $('notes').value = await text('show-notes.txt');
+  $('apart').hidden = s.lined_up;
   $('noteState').textContent = ''; $('newer').hidden = !s.newer_notes;
   $('srt').value = await (await fetch(`/episodes/${id}/files/captions.srt`)).text();
   $('srt').scrollTop = 0;
@@ -171,6 +184,7 @@ $('notes').oninput = () => { clearTimeout(saving); $('noteState').textContent = 
 $('copyNotes').onclick = () => copy($('notes').value, 'Show notes copied');
 $('copyPrompt').onclick = async () => copy(await text('ai-prompt.txt'), 'Prompt copied. Paste it into an AI chat.');
 $('useNew').onclick = async () => { $('notes').value = await text('show-notes-new.txt'); await saveNotes(); $('newer').hidden = true; };
+$('guest').onchange = () => { const on = !!$('guest').files[0]; $('delayBox').hidden = !on; if (!on) $('delay').value = ''; };
 $('clean').onchange = () => { $('music').hidden = !$('clean').checked; };
 $('form').onsubmit = e => { e.preventDefault(); run(); };
 $('again').onclick = () => run($('srt').value);

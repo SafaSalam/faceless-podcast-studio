@@ -25,6 +25,8 @@ class Episode:
         self.cover: Path | None = None
         self.intro: Path | None = None
         self.outro: Path | None = None
+        self.guest: Path | None = None
+        self.lined_up = True
         self.settings: dict = {}
         self.state = "new"  # new, working, done, failed
         self.stage, self.fraction, self.error, self.clips = "", 0.0, "", []
@@ -33,7 +35,8 @@ class Episode:
 
     def status(self) -> dict:
         return {"state": self.state, "stage": self.stage, "fraction": self.fraction, "error": self.error,
-                "clips": self.clips, "audio": self.trimmed, "newer_notes": self.newer_notes, "full": self.state == "done" and (self.folder / "full.mp4").is_file(),
+                "clips": self.clips, "audio": self.trimmed, "newer_notes": self.newer_notes, "lined_up": self.lined_up,
+                "full": self.state == "done" and (self.folder / "full.mp4").is_file(),
                 "folder": str(self.folder)}
 
 
@@ -70,8 +73,11 @@ class Studio(ThreadingHTTPServer):
                         episode.audio, episode.folder, s.get("title", ""), s.get("show", ""), episode.cover,
                         clips=s["clips"], clip_times=s["clip_times"], full=s["full"],
                         clean=s["clean"], intro=episode.intro if s["clean"] else None,
-                        outro=episode.outro if s["clean"] else None), report)
+                        outro=episode.outro if s["clean"] else None,
+                        speakers=s["speakers"], guests=[episode.guest] if episode.guest else [],
+                        guest_delays=s["delays"] if episode.guest else []), report)
                     episode.clips, episode.trimmed = result["clips"], result["audio"]
+                    episode.lined_up = result["lined_up"]
                     episode.newer_notes, episode.state = result["newer_notes"], "done"
                 except StudioError as error:
                     episode.error, episode.state = str(error), "failed"
@@ -164,7 +170,7 @@ class Handler(BaseHTTPRequestHandler):
         match self.command, rest:
             case "GET", []:
                 return self.json(episode.status())
-            case "PUT", [("audio" | "cover" | "intro" | "outro") as kind]:
+            case "PUT", [("audio" | "cover" | "intro" | "outro" | "guest") as kind]:
                 return self.upload(episode, kind, query.get("name", [""])[0])
             case "PUT", ["notes"]:
                 text = str(self.body().get("text", ""))
@@ -205,18 +211,23 @@ class Handler(BaseHTTPRequestHandler):
             clips = min(20, max(0, int(data.get("clips", 3))))
         except (TypeError, ValueError):
             raise StudioError("The number of clips is not a number.") from None
+        try:
+            delays = [float(data["guest_delay"])] if str(data.get("guest_delay", "")).strip() else []
+        except ValueError:
+            raise StudioError("The guest's delay is not a number of seconds.") from None
         times = [t.strip() for t in re.split(r"[,\n]", str(data.get("clip_times", ""))) if t.strip()]
         if "captions" in data:
             text = str(data["captions"])
             parse_srt(text)  # complain before replacing the good captions
             (episode.folder / "captions.srt").write_text(text, encoding="utf-8")
         without = data.get("without")
-        for kind in ("cover", "intro", "outro"):  # files the person has since taken off the page
+        for kind in ("cover", "intro", "outro", "guest"):  # files the person has since taken off the page
             if isinstance(without, list) and kind in without:
                 setattr(episode, kind, None)
         episode.settings = {"title": str(data.get("title", ""))[:200], "show": str(data.get("show", ""))[:200],
                             "clips": clips, "clip_times": times, "full": bool(data.get("full", True)),
-                            "clean": bool(data.get("clean", False))}
+                            "clean": bool(data.get("clean", False)), "delays": delays,
+                            "speakers": str(data.get("speakers", ""))[:400].split(",")}
         if not episode.settings["full"]:
             (episode.folder / "full.mp4").unlink(missing_ok=True)
         self.server.start(episode)

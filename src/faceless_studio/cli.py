@@ -28,6 +28,12 @@ def build_parser() -> argparse.ArgumentParser:
         command.add_argument("--intro", type=Path, metavar="MUSIC", help="music to open with")
         command.add_argument("--outro", type=Path, metavar="MUSIC", help="music to close with")
         command.add_argument("--out", type=Path, help="output folder (default: <recording>-videos)")
+        command.add_argument("--guest", action="append", default=[], type=Path, metavar="AUDIO",
+                             help="a guest's own recording of the same conversation; repeat for more guests")
+        command.add_argument("--guest-delay", action="append", default=[], type=float, metavar="SECONDS",
+                             help="how long after yours the guest's recording began, if lining up by sound fails")
+    run.add_argument("--speakers", default="", metavar='"Sana, Ali"',
+                     help="names in the order they first speak; with --guest, yours first and then each guest's")
     run.add_argument("--clean", action="store_true",
                      help="remove noise and long pauses and even out the volume (always on with music)")
     run.add_argument("--cover", type=Path, help="cover art (jpg or png)")
@@ -56,6 +62,10 @@ def clock(seconds: float) -> str:
     return f"{int(seconds) // 60}:{int(seconds) % 60:02}"
 
 
+NOT_LINED_UP = ("The recordings shared no sound to match, so they were started together. "
+                "If people answer too early or late, set --guest-delay.")
+
+
 def shortened(before: float, after: float) -> str:
     return f"Trimming long pauses took the recording from {clock(before)} to {clock(after)}."
 
@@ -70,13 +80,16 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         out = args.out or args.audio.with_name(args.audio.stem + "-videos")
         if args.command == "clean":
-            done = clean(args.audio, out, args.intro, args.outro, args.title, args.show, show_progress)
+            done = clean(args.audio, out, args.intro, args.outro, args.title, args.show, show_progress,
+                         args.guest, args.guest_delay)
             print(f"\nDone. Your episode is {done.audio}", file=sys.stderr)
+            if not done.lined_up:
+                print(NOT_LINED_UP, file=sys.stderr)
             print(shortened(done.before, done.after), file=sys.stderr)
             return 0
         result = make(Options(args.audio, out, args.title, args.show, args.cover, args.accent, args.clips, args.clip,
                               not args.no_full, args.captions, args.model, args.fresh,
-                              args.clean, args.intro, args.outro), show_progress)
+                              args.clean, args.intro, args.outro, args.speakers.split(","), args.guest, args.guest_delay), show_progress)
     except StudioError as error:
         print(f"\nError: {error}", file=sys.stderr)
         return 1
@@ -88,6 +101,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  episode.mp3 is ready for podcast apps. {shortened(**result['audio'])}", file=sys.stderr)
     print("  show-notes.txt has a draft description and chapters. For a better version, paste ai-prompt.txt into an AI chat.",
           file=sys.stderr)
+    if not result["lined_up"]:
+        print("  " + NOT_LINED_UP, file=sys.stderr)
     if result["newer_notes"]:
         print("  Your edited show notes were kept. A new draft is in show-notes-new.txt.", file=sys.stderr)
     for number, clip in enumerate(result["clips"], 1):
