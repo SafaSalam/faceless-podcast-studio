@@ -29,10 +29,11 @@ class Episode:
         self.state = "new"  # new, working, done, failed
         self.stage, self.fraction, self.error, self.clips = "", 0.0, "", []
         self.trimmed: dict | None = None
+        self.newer_notes = False
 
     def status(self) -> dict:
         return {"state": self.state, "stage": self.stage, "fraction": self.fraction, "error": self.error,
-                "clips": self.clips, "audio": self.trimmed, "full": self.state == "done" and (self.folder / "full.mp4").is_file(),
+                "clips": self.clips, "audio": self.trimmed, "newer_notes": self.newer_notes, "full": self.state == "done" and (self.folder / "full.mp4").is_file(),
                 "folder": str(self.folder)}
 
 
@@ -70,7 +71,8 @@ class Studio(ThreadingHTTPServer):
                         clips=s["clips"], clip_times=s["clip_times"], full=s["full"],
                         clean=s["clean"], intro=episode.intro if s["clean"] else None,
                         outro=episode.outro if s["clean"] else None), report)
-                    episode.clips, episode.trimmed, episode.state = result["clips"], result["audio"], "done"
+                    episode.clips, episode.trimmed = result["clips"], result["audio"]
+                    episode.newer_notes, episode.state = result["newer_notes"], "done"
                 except StudioError as error:
                     episode.error, episode.state = str(error), "failed"
                 except Exception as error:  # the page must hear about it, whatever it was
@@ -164,9 +166,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(episode.status())
             case "PUT", [("audio" | "cover" | "intro" | "outro") as kind]:
                 return self.upload(episode, kind, query.get("name", [""])[0])
+            case "PUT", ["notes"]:
+                text = str(self.body().get("text", ""))
+                (episode.folder / "show-notes.txt").write_text(text, encoding="utf-8")
+                return self.json({"ok": True})
             case "POST", ["make"]:
                 return self.make(episode)
-            case "GET", ["files", name] if re.fullmatch(r"full\.mp4|episode\.mp3|clip-\d+\.mp4|captions\.srt|transcript\.txt", name):
+            case "GET", ["files", name] if re.fullmatch(r"full\.mp4|episode\.mp3|clip-\d+\.mp4|captions\.srt|transcript\.txt|show-notes(-new)?\.txt|ai-prompt\.txt", name):
                 path = episode.folder / name
                 if path.is_file():
                     return self.send_file(path, "download" in query)

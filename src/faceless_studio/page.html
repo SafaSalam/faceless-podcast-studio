@@ -28,6 +28,7 @@ textarea { height: 320px; font: 14px/1.5 ui-monospace, monospace; resize: vertic
 :is(input, select, textarea, button, a):focus-visible { outline: 3px solid var(--accent); outline-offset: 2px }
 .check { display: flex; gap: 10px; align-items: center; margin-bottom: 24px } .check input { width: 20px; height: 20px; flex: none; accent-color: var(--accent) }
 button { font: 800 17px Inter, sans-serif; color: var(--ink); background: var(--accent); border: 0; border-radius: 10px; padding: 14px 26px; cursor: pointer }
+button.quiet { font-size: 15px; padding: 10px 16px; color: var(--text); background: var(--panel); border: 1px solid var(--line) }
 button:hover { filter: brightness(1.1) } button:disabled { opacity: .5; cursor: default }
 a { color: var(--accent) }
 progress { width: 100%; height: 10px; accent-color: var(--accent) }
@@ -66,6 +67,12 @@ video { width: 100%; display: block; border-radius: 12px; background: #000; marg
   <div id="audioBox"></div>
   <div id="fullBox"></div>
   <div class="clips" id="clipBox"></div>
+  <h2>Show notes</h2>
+  <p>A rough draft in your own words. Edit it here and it saves as you go. Check the chapter times if you change your music or recording.</p>
+  <p id="newer" hidden>Your edits were kept. <button type="button" class="quiet" id="useNew">Replace them with the new draft</button></p>
+  <textarea id="notes" aria-label="Show notes" spellcheck="true"></textarea>
+  <p style="margin-top:16px"><button type="button" class="quiet" id="copyNotes">Copy show notes</button> <button type="button" class="quiet" id="copyPrompt">Copy AI prompt</button> <span class="soft" id="noteState" role="status"></span></p>
+  <p class="soft">For better writing, press Copy AI prompt and paste it into Claude or any AI chat. It includes your transcript, so it sends your words to that service.</p>
   <h2>Fix the captions</h2>
   <p>Correct any wrong words below, leaving the time lines alone. Then make the videos again.</p>
   <textarea id="srt" aria-label="Captions" spellcheck="true"></textarea>
@@ -96,6 +103,7 @@ async function run(captions) {
   if (!audio) return fail(Error('Add a recording first.'));
   busy(true);
   try {
+    if (saving) await saveNotes();
     if (audio !== sentAudio) {
       id = (await call('POST', '/episodes', { title: $('title').value || audio.name.replace(/\.\w+$/, '') })).id;
       sent = {}; captions = undefined; $('done').hidden = true;
@@ -133,6 +141,17 @@ function player(name, label, tag = 'video') {
   box.append(v, p, a); return box;
 }
 const clock = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+const text = async name => { const r = await fetch(`/episodes/${id}/files/${name}`); return r.ok ? r.text() : ''; };
+let saving;
+async function saveNotes() {
+  clearTimeout(saving); saving = null;
+  try { await call('PUT', `/episodes/${id}/notes`, { text: $('notes').value }); $('noteState').textContent = 'Saved'; }
+  catch (e) { $('noteState').textContent = `Not saved. ${e.message}`; }
+}
+async function copy(words, label) {
+  try { await navigator.clipboard.writeText(words); $('noteState').textContent = label; }
+  catch { $('noteState').textContent = 'Your browser blocked copying. The text is also saved in the episode folder.'; }
+}
 async function show(s) {
   $('folder').textContent = s.folder;
   $('audioBox').replaceChildren(...(s.audio ? [player('episode.mp3', `Finished audio for Spotify and Apple Podcasts. Trimming long pauses took the recording from ${clock(s.audio.before)} to ${clock(s.audio.after)}.`, 'audio')] : []));
@@ -140,12 +159,18 @@ async function show(s) {
   $('fullBox').replaceChildren(...(s.full ? [player('full.mp4', 'Full episode')] : []));
   $('fullBox').style.marginBottom = '32px';
   $('clipBox').replaceChildren(...s.clips.map((c, i) => player(`clip-${i + 1}.mp4`, `${clock(c.start)} to ${clock(c.end)}. ${c.text}`)));
+  $('notes').value = await text('show-notes.txt');
+  $('noteState').textContent = ''; $('newer').hidden = !s.newer_notes;
   $('srt').value = await (await fetch(`/episodes/${id}/files/captions.srt`)).text();
   $('srt').scrollTop = 0;
   $('srtLink').href = `/episodes/${id}/files/captions.srt?download=1`;
   $('txtLink').href = `/episodes/${id}/files/transcript.txt?download=1`;
   $('done').hidden = false;
 }
+$('notes').oninput = () => { clearTimeout(saving); $('noteState').textContent = 'Saving'; saving = setTimeout(saveNotes, 700); };
+$('copyNotes').onclick = () => copy($('notes').value, 'Show notes copied');
+$('copyPrompt').onclick = async () => copy(await text('ai-prompt.txt'), 'Prompt copied. Paste it into an AI chat.');
+$('useNew').onclick = async () => { $('notes').value = await text('show-notes-new.txt'); await saveNotes(); $('newer').hidden = true; };
 $('clean').onchange = () => { $('music').hidden = !$('clean').checked; };
 $('form').onsubmit = e => { e.preventDefault(); run(); };
 $('again').onclick = () => run($('srt').value);
