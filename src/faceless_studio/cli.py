@@ -1,0 +1,77 @@
+"""The `faceless` command."""
+
+import argparse
+import sys
+from pathlib import Path
+
+from . import StudioError
+from .pipeline import Options, make
+from .transcribe import MODELS
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="faceless", description="Turn a podcast recording into faceless videos.")
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    page = commands.add_parser("studio", help="open the drag-and-drop page in your browser")
+    page.add_argument("--port", type=int, default=8765)
+    page.add_argument("--folder", type=Path, default=Path.home() / "Faceless Podcasts", help="where episodes are saved")
+    page.add_argument("--no-browser", action="store_true", help="only print the address")
+
+    run = commands.add_parser("make", help="make videos from a recording")
+    run.add_argument("audio", type=Path, help="your recording (mp3, m4a, wav, ...)")
+    run.add_argument("--title", default="", help="episode title")
+    run.add_argument("--show", default="", help="podcast name")
+    run.add_argument("--cover", type=Path, help="cover art (jpg or png)")
+    run.add_argument("--accent", help="highlight colour like #FF7A45 (default: taken from the cover)")
+    run.add_argument("--clips", type=int, default=3, help="how many clips to pick (default 3, 0 for none)")
+    run.add_argument("--clip", action="append", default=[], metavar="1:20-1:55", help="cut this exact clip; repeatable")
+    run.add_argument("--no-full", action="store_true", help="skip the full-length video")
+    run.add_argument("--captions", type=Path, metavar="FILE.srt", help="use these captions, in any language")
+    run.add_argument("--model", choices=MODELS, default="english", help="speech model (european covers 25 languages)")
+    run.add_argument("--fresh", action="store_true", help="redo the captions, discarding corrections")
+    run.add_argument("--out", type=Path, help="output folder (default: <recording>-videos)")
+    return parser
+
+
+def show_progress(stage: str, fraction: float) -> None:
+    if sys.stderr.isatty():
+        print(f"\r\033[K{stage}  {fraction:.0%}", end="", file=sys.stderr, flush=True)
+    elif stage != show_progress.stage:
+        print(stage, file=sys.stderr, flush=True)
+    show_progress.stage = stage
+
+
+show_progress.stage = ""
+
+
+def clock(seconds: float) -> str:
+    return f"{int(seconds) // 60}:{int(seconds) % 60:02}"
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        if args.command == "studio":
+            from .web import serve
+
+            serve(args.folder, args.port, not args.no_browser)
+            return 0
+        out = args.out or args.audio.with_name(args.audio.stem + "-videos")
+        result = make(Options(args.audio, out, args.title, args.show, args.cover, args.accent, args.clips, args.clip,
+                              not args.no_full, args.captions, args.model, args.fresh), show_progress)
+    except StudioError as error:
+        print(f"\nError: {error}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("\nStopped.", file=sys.stderr)
+        return 130
+    print(f"\nDone. Your files are in {out}", file=sys.stderr)
+    for number, clip in enumerate(result["clips"], 1):
+        print(f"  clip-{number}.mp4  {clock(clip['start'])}-{clock(clip['end'])}  {clip['text']}")
+    print(f"\nWrong word? Fix it in {out / 'captions.srt'} and run the same command again.", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
