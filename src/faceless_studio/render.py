@@ -26,6 +26,10 @@ class Look:
     show: str = ""
     cover: Image.Image | None = None
     accent: str = artwork.DEFAULT_ACCENT
+    speakers: tuple[str, ...] = ()
+
+    def labels(self) -> tuple[tuple[str, str], ...]:
+        return tuple(zip(self.speakers, artwork.speaker_colours(self.accent, len(self.speakers))))
 
 
 @dataclass
@@ -90,7 +94,8 @@ def full_scene(look: Look) -> Scene:
     below = artwork.draw_heading(still, look.show, look.title, look.accent, x, 220, width, 50 if look.cover else 64, 2)
     top = max(below + 50, 430)
     text = 68 if look.cover else 76
-    style = CaptionStyle(*size, "Inter SemiBold", text, look.accent, 7, x, 140, top, max_chars=62 if look.cover else 80)
+    style = CaptionStyle(*size, "Inter SemiBold", text, look.accent, 7, x, 140, top, 
+                         max_chars=(48 if look.speakers else 62) if look.cover else 80, speakers=look.labels())
     return Scene(still, (x, 740, width, 120), style)
 
 
@@ -105,7 +110,7 @@ def clip_scene(look: Look) -> Scene:
     else:
         centre, bars = 840, (190, 1160, 700, 180)
     style = CaptionStyle(*size, "Inter ExtraBold", 104, look.accent, 5, 110, 110, centre_y=centre,
-                         max_chars=20, max_words=4, upper=True, outline=5)
+                         max_chars=20, max_words=4, upper=True, outline=5, speakers=look.labels())
     return Scene(still, bars, style)
 
 

@@ -32,8 +32,17 @@ def accent_from(cover: Image.Image) -> str:
             best, best_score = (h, s, v), strength
     if best is None:
         return DEFAULT_ACCENT
-    h, s, v = best
-    s, v = min(s, 0.75), max(v, 0.95)
+    return _readable(best[0], min(best[1], 0.75), max(best[2], 0.95))
+
+
+def speaker_colours(accent: str, count: int) -> list[str]:
+    """The accent for the first speaker and clearly different colours for the rest."""
+    h, s, _ = colorsys.rgb_to_hsv(*(int(accent[i:i + 2], 16) / 255 for i in (0, 2, 4)))
+    turns = (0, 0.5, 0.28, 0.72, 0.14, 0.86, 0.4, 0.6)
+    return [accent] + [_readable((h + turns[i % len(turns)]) % 1, max(0.5, min(s, 0.7)), 0.95) for i in range(1, count)]
+
+
+def _readable(h: float, s: float, v: float) -> str:
     # Blues and purples look dark even at full brightness, so wash them out.
     while s > 0.05:
         r, g, b = colorsys.hsv_to_rgb(h, s, v)
