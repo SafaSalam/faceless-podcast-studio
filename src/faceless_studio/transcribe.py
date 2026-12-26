@@ -1,71 +1,18 @@
 """Local speech-to-text with a time for every word."""
 
 import os
-import shutil
-import tarfile
-import tempfile
-import urllib.request
-from pathlib import Path
 
 import numpy as np
 
 from . import StudioError
 from .captions import Word
-from .media import SAMPLE_RATE
+from .media import SAMPLE_RATE, split_points
+from .models import fetch
 
-_BASE = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/"
 MODELS = {
-    "english": "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8",
-    "european": "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
+    "english": "asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2",
+    "european": "asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2",
 }
-
-
-def cache_dir() -> Path:
-    return Path(os.environ.get("FACELESS_CACHE", Path.home() / ".cache" / "faceless-studio"))
-
-
-def ensure_model(name: str, progress=lambda stage, fraction: None) -> Path:
-    """Return the model folder, downloading it the first time."""
-    folder = MODELS[name]
-    target = cache_dir() / folder
-    if target.is_dir():
-        return target
-    cache_dir().mkdir(parents=True, exist_ok=True)
-    # Unpack beside the target and rename, so a cut-off download is never used.
-    with tempfile.TemporaryDirectory(dir=cache_dir()) as tmp:
-        archive = Path(tmp) / "model.tar.bz2"
-        try:
-            with urllib.request.urlopen(_BASE + folder + ".tar.bz2", timeout=60) as response:
-                total = int(response.headers.get("Content-Length", 0))
-                done = 0
-                with archive.open("wb") as out:
-                    while block := response.read(1 << 20):
-                        out.write(block)
-                        done += len(block)
-                        progress("Downloading caption model (first time only)", done / total if total else 0)
-            if total and done != total:
-                raise OSError("the download was cut off")
-            progress("Unpacking caption model", 0)
-            with tarfile.open(archive) as tar:
-                tar.extractall(tmp, filter="data")
-        except (OSError, tarfile.TarError) as error:
-            raise StudioError(f"Could not download the caption model: {error}. Try again.") from error
-        shutil.move(Path(tmp) / folder, target)
-    return target
-
-
-def split_points(samples: np.ndarray, target: float = 45.0, search: float = 15.0) -> list[int]:
-    """Cut long audio into chunks at the quietest moment near each target length."""
-    points = [0]
-    window = int(0.3 * SAMPLE_RATE)
-    while len(samples) - points[-1] > target * SAMPLE_RATE:
-        end = points[-1] + int(target * SAMPLE_RATE)
-        begin = end - int(search * SAMPLE_RATE)
-        level = np.abs(samples[begin:end].astype(np.float32))
-        total = np.concatenate([[0.0], np.cumsum(level, dtype=np.float64)])
-        quietest = int(np.argmin(total[window:] - total[:-window]))
-        points.append(begin + quietest + window // 2)
-    return points + [len(samples)]
 
 
 def tokens_to_words(tokens, starts, durations, offset: float = 0.0) -> list[Word]:
@@ -96,7 +43,7 @@ def tokens_to_words(tokens, starts, durations, offset: float = 0.0) -> list[Word
 def transcribe(samples: np.ndarray, model: str = "english", progress=lambda stage, fraction: None) -> list[Word]:
     import sherpa_onnx
 
-    folder = ensure_model(model, progress)
+    folder = fetch(MODELS[model], "caption model", progress)
     recognizer = sherpa_onnx.OfflineRecognizer.from_transducer(
         encoder=str(folder / "encoder.int8.onnx"),
         decoder=str(folder / "decoder.int8.onnx"),
