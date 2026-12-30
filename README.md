@@ -1,5 +1,8 @@
 # Faceless Podcast Studio
 
+![Python](https://img.shields.io/badge/Python-3776AB?logo=python&logoColor=white)
+![FFmpeg](https://img.shields.io/badge/FFmpeg-007808?logo=ffmpeg&logoColor=white)
+
 Turn a podcast recording into videos you can post, without showing your face.
 
 You give it an audio file. It gives you:
@@ -37,6 +40,8 @@ faceless studio
 ```
 
 This opens a page in your browser. Drop in your recording, add a title and cover art, and press **Make videos**. Episodes are saved in the `Faceless Podcasts` folder in your home folder.
+
+![The studio page: choose a recording, add a title and cover art, then make the videos](docs/screenshots/studio.png)
 
 If the `faceless` command is not found, use `python -m faceless_studio.cli studio`.
 
