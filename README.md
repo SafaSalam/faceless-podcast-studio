@@ -41,6 +41,8 @@ faceless studio
 
 This opens a page in your browser. Drop in your recording, add a title and cover art, and press **Make videos**. Episodes are saved in the `Faceless Podcasts` folder in your home folder.
 
+![The studio page: choose a recording, add a title and cover art, then make the videos](docs/screenshots/studio.png)
+
 If the `faceless` command is not found, use `python -m faceless_studio.cli studio`.
 
 ### From the command line
