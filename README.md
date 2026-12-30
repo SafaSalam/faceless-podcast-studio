@@ -1,5 +1,8 @@
 # Faceless Podcast Studio
 
+![Python](https://img.shields.io/badge/Python-3776AB?logo=python&logoColor=white)
+![FFmpeg](https://img.shields.io/badge/FFmpeg-007808?logo=ffmpeg&logoColor=white)
+
 Turn a podcast recording into videos you can post, without showing your face.
 
 You give it an audio file. It gives you:
